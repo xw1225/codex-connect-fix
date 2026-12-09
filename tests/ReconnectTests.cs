@@ -19,6 +19,22 @@ public static class ReconnectTests {
     private static void Check(bool ok,string message) { if (!ok) throw new Exception(message); }
     private static void Test(string name,Action action) { try { action();passed++;Console.WriteLine("PASS " + name); } catch(Exception e) { failed++;Console.WriteLine("FAIL " + name + ": " + e.Message); } }
     public static int Main() {
+        Test("explicit Codex path is selected without probing the default install",delegate {
+            string folder=Path.Combine(NewRoot(),"official Codex");
+            Directory.CreateDirectory(folder);
+            string executable=Path.Combine(folder,"codex.exe");
+            File.WriteAllBytes(executable,new byte[0]); // This test only checks lookup, never executes it.
+            Check(CodexCli.Find(executable) == executable,"explicit path was not respected");
+            string launcher=Path.Combine(folder,"CodexDesktop.exe");
+            File.WriteAllBytes(launcher,new byte[0]);
+            try { CodexCli.Find(launcher); throw new Exception("desktop launcher was accepted"); }
+            catch (FileNotFoundException) { }
+            File.Delete(executable);
+            try { CodexCli.Find(executable); throw new Exception("missing explicit path fell back to auto discovery"); }
+            catch (FileNotFoundException) { }
+            try { CodexCli.Find(@"\\server\share\codex.exe"); throw new Exception("UNC path was accepted"); }
+            catch (InvalidOperationException) { }
+        });
         Test("restore only proxy flag and preserve later provider edits",delegate {
             string root = NewRoot(); string config = Path.Combine(root,"config.toml");
             File.WriteAllText(config,"model_provider = \"openai\"\r\n[features]\r\nrespect_system_proxy = false\r\n");

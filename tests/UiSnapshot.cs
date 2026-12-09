@@ -41,7 +41,10 @@ public static class UiSnapshot {
             }
             Check(controls.Single(c => c.Name == "remoteHeading").Text == "解决无法添加远程控制设备问题","first section missing");
             Check(controls.Single(c => c.Name == "retryHeading").Text == "解决每次使用codex重新连接5次问题","second section missing");
-            Check(controls.Where(c => c.Name == "remoteCard" || c.Name == "reconnectCard").All(c => c.Controls.OfType<Button>().Count() == 2),"each card must have two action buttons");
+            Check(controls.Single(c => c.Name == "remoteCard").Controls.OfType<Button>().Count() == 2,"relay actions changed");
+            Check(controls.Single(c => c.Name == "reconnectCard").Controls.OfType<Button>().Count() == 3,"Codex browse button missing");
+            Check(controls.Single(c => c.Name == "browseCodex") is Button,"Codex browse control is not a button");
+            Check(((TextBox)controls.Single(c => c.Name == "codexExecutablePath")).ReadOnly,"Codex path must be selected via the picker");
             Check(!controls.Single(c => c.Name == "proxyPort").Visible && !controls.Single(c => c.Name == "diagnosticDetails").Visible,"advanced fields should start collapsed");
             if (args.Length > 1 && args[1].Contains("expanded")) {
                 foreach (string name in new[] {"proxySettings","detailsToggle"}) {
