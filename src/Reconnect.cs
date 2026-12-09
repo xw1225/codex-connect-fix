@@ -20,7 +20,16 @@ namespace RemoteHelper {
             if (timeoutMilliseconds < 1) throw new ArgumentOutOfRangeException("timeoutMilliseconds");
             this.executable = executable; this.configHome = configHome; this.timeoutMilliseconds = timeoutMilliseconds;
         }
-        public static string Find() {
+        public static string Find(string selectedExecutable = null) {
+            if (!String.IsNullOrWhiteSpace(selectedExecutable)) {
+                string rootPath = Path.GetPathRoot(selectedExecutable);
+                if (rootPath == null || rootPath.Length != 3 || rootPath[1] != ':' || rootPath[2] != '\\')
+                    throw new InvalidOperationException("请选择本机的官方 Codex 命令行程序 codex.exe。");
+                string fullPath = Path.GetFullPath(selectedExecutable);
+                if (!String.Equals(Path.GetFileName(fullPath),"codex.exe",StringComparison.OrdinalIgnoreCase) || !File.Exists(fullPath))
+                    throw new FileNotFoundException("找不到选定的 codex.exe，请重新浏览并选择官方 Codex 命令行程序。",fullPath);
+                return fullPath;
+            }
             string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"OpenAI\Codex\bin");
             foreach (var process in Process.GetProcessesByName("codex")) {
                 using (process) { try {

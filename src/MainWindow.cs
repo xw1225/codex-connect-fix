@@ -10,14 +10,15 @@ namespace RemoteHelper {
         private static readonly Color Ink=Color.FromArgb(25,39,61), Muted=Color.FromArgb(95,109,130), Blue=Color.FromArgb(37,99,235), Green=Color.FromArgb(18,116,77), Amber=Color.FromArgb(150,91,20);
         private readonly Panel viewport=new Panel(), remote=new Panel(), reconnect=new Panel();
         private readonly Label heading=new Label(), subtitle=new Label(), remoteHeading=new Label(), retryHeading=new Label(), remoteStatus=new Label(), retryStatus=new Label(), remoteDetail=new Label(), retryDetail=new Label(), remoteHint=new Label(), retryHint=new Label(), proxyInfo=new Label(), proxyCaption=new Label(), proxyHint=new Label(), operation=new Label(), footer=new Label(), version=new Label();
-        private readonly Button deploy=new Button(), uninstall=new Button(), repair=new Button(), restore=new Button(), refresh=new Button();
+        private readonly Button deploy=new Button(), uninstall=new Button(), repair=new Button(), restore=new Button(), refresh=new Button(), browseCodex=new Button();
         private readonly LinkLabel proxySettings=new LinkLabel(), detailsToggle=new LinkLabel();
-        private readonly TextBox proxy=new TextBox(), details=new TextBox();
+        private readonly TextBox proxy=new TextBox(), details=new TextBox(), codexPath=new TextBox();
         private readonly ProgressBar progress=new ProgressBar();
         private readonly float dpi;
         private readonly bool autoDetect;
         private bool busy,layingOut,proxyExpanded,detailsExpanded;
         private StatusView remoteView,retryView;
+        private string selectedCodexExecutable;
         private string relayReport="转发器尚未检测。",retryReport="重连配置尚未检测。",proxyReport="代理尚未检测。";
         private int Px(float value) { return (int)Math.Round(value*dpi); }
         private void StyleLabel(Label label,string name,string text,float size,bool bold,Color color) {
@@ -51,7 +52,7 @@ namespace RemoteHelper {
             foreach (Control control in new Control[] {heading,subtitle,remote,reconnect,refresh,operation,progress,footer,version,detailsToggle,details}) viewport.Controls.Add(control);
             remote.Name="remoteCard"; reconnect.Name="reconnectCard"; remote.BackColor=reconnect.BackColor=Color.White;
             foreach (Control control in new Control[] {remoteHeading,remoteStatus,remoteDetail,deploy,uninstall,remoteHint,proxyInfo,proxySettings,proxyCaption,proxy,proxyHint}) remote.Controls.Add(control);
-            foreach (Control control in new Control[] {retryHeading,retryStatus,retryDetail,repair,restore,retryHint}) reconnect.Controls.Add(control);
+            foreach (Control control in new Control[] {retryHeading,retryStatus,retryDetail,codexPath,browseCodex,repair,restore,retryHint}) reconnect.Controls.Add(control);
             StyleLabel(heading,"heading","Codex 连接修复",20,true,Ink);
             StyleLabel(subtitle,"subtitle","按问题选择操作，当前状态会自动检测。",9.5f,false,Muted);
             StyleLabel(remoteHeading,"remoteHeading","解决无法添加远程控制设备问题",11.5f,true,Ink);
@@ -71,6 +72,11 @@ namespace RemoteHelper {
             StyleButton(deploy,"deploy","一键部署转发器",true); StyleButton(uninstall,"uninstall","一键卸载转发器",false);
             StyleButton(repair,"repair","一键修复重连",true); StyleButton(restore,"restore","还原重连修复前配置",false);
             StyleButton(refresh,"refresh","刷新检测",false);
+            StyleButton(browseCodex,"browseCodex","浏览…",false);
+            browseCodex.AccessibleName="浏览并选择官方 codex.exe";
+            codexPath.Name="codexExecutablePath"; codexPath.AccessibleName="Codex 命令行程序路径";
+            codexPath.ReadOnly=true; codexPath.Text="自动查找（可手动选择官方 codex.exe）";
+            codexPath.BorderStyle=BorderStyle.FixedSingle; codexPath.BackColor=Color.White;
             StyleLink(proxySettings,"proxySettings","代理设置 ▸"); StyleLink(detailsToggle,"detailsToggle","诊断详情 ▸");
             proxy.Name="proxyPort"; proxy.Font=new Font("Microsoft YaHei UI",10); proxy.BorderStyle=BorderStyle.FixedSingle; proxy.AccessibleName="手动 HTTP 代理端口，留空自动检测";
             details.Name="diagnosticDetails"; details.Multiline=true; details.ReadOnly=true; details.TabStop=false; details.ScrollBars=ScrollBars.Vertical;
@@ -78,6 +84,20 @@ namespace RemoteHelper {
             progress.Style=ProgressBarStyle.Marquee;
             proxySettings.LinkClicked += delegate { proxyExpanded=!proxyExpanded; Relayout(); };
             detailsToggle.LinkClicked += delegate { detailsExpanded=!detailsExpanded; Relayout(); };
+            browseCodex.Click += async delegate {
+                using (var dialog=new OpenFileDialog {
+                    Title="选择官方 Codex 命令行程序", Filter="Codex CLI (codex.exe)|codex.exe",
+                    CheckFileExists=true, Multiselect=false, RestoreDirectory=true
+                }) {
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    await RunOperation(async delegate {
+                        selectedCodexExecutable=CodexCli.Find(dialog.FileName);
+                        codexPath.Text=selectedCodexExecutable;
+                        await DetectReconnect();
+                        return "";
+                    });
+                }
+            };
             refresh.Click += async delegate { await RunOperation(DetectAll); };
             deploy.Click += async delegate { await RunOperation(Deploy); };
             uninstall.Click += async delegate { await RunOperation(Uninstall); };
@@ -130,7 +150,12 @@ namespace RemoteHelper {
                 }
                 remote.SetBounds(left,y,width,row+Px(12)); y+=remote.Height+Px(14);
                 row=Px(16); row=PutText(retryHeading,inset,row,inner,12); row=PutText(retryStatus,inset,row,inner,4);
-                row=PutText(retryDetail,inset,row,inner,14); row=PutButtons(repair,restore,inset,row,inner); row=PutText(retryHint,inset,row,inner,0);
+                row=PutText(retryDetail,inset,row,inner,14);
+                int browseWidth=Px(92), browseHeight=Px(34), pathHeight=codexPath.PreferredHeight;
+                codexPath.SetBounds(inset,row+Math.Max(0,(browseHeight-pathHeight)/2),inner-browseWidth-Px(10),pathHeight);
+                browseCodex.SetBounds(inset+inner-browseWidth,row,browseWidth,browseHeight);
+                row+=Math.Max(browseHeight,pathHeight)+Px(12);
+                row=PutButtons(repair,restore,inset,row,inner); row=PutText(retryHint,inset,row,inner,0);
                 reconnect.SetBounds(left,y,width,row+Px(14)); y+=reconnect.Height+Px(12);
                 operation.Visible=!String.IsNullOrWhiteSpace(operation.Text);
                 if (operation.Visible) y=PutText(operation,left,y,width,10);
@@ -145,7 +170,7 @@ namespace RemoteHelper {
             } finally { viewport.ResumeLayout(true); layingOut=false; }
         }
         private void UpdateButtons() {
-            refresh.Enabled=!busy; proxy.Enabled=!busy;
+            refresh.Enabled=!busy; proxy.Enabled=!busy; browseCodex.Enabled=!busy;
             deploy.Enabled=!busy && remoteView != null && remoteView.CanDeploy;
             uninstall.Enabled=!busy && remoteView != null && remoteView.CanUninstall;
             repair.Enabled=!busy && retryView != null && retryView.CanRepair;
@@ -171,7 +196,8 @@ namespace RemoteHelper {
             relayReport=evidence.Details ?? evidence.Error ?? remoteView.Detail; UpdateDetails(); Relayout();
         }
         private async Task DetectReconnect() {
-            var evidence=await Task.Run(delegate { return DiagnosticInspector.Reconnect(); });
+            string executable=selectedCodexExecutable;
+            var evidence=await Task.Run(delegate { return DiagnosticInspector.Reconnect(executable); });
             retryView=StatusRules.Reconnect(evidence); retryStatus.Text=retryView.Title; retryStatus.ForeColor=retryView.Good ? Green : Amber; retryDetail.Text=retryView.Detail;
             retryReport=(evidence.Details ?? "")+(String.IsNullOrEmpty(evidence.Error) ? "" : "\r\n"+evidence.Error); UpdateDetails(); Relayout();
         }
@@ -214,7 +240,7 @@ namespace RemoteHelper {
                     if (key == null || Convert.ToInt32(key.GetValue("ProxyEnable",0)) != 1) throw new InvalidOperationException("请先在代理软件中开启“系统代理”。");
             }
             return await DiagnosticInspector.MutateAndRefresh(delegate {
-                var cli=new CodexCli(CodexCli.Find()); var fix=new ReconnectFix(ReconnectFix.ConfigFile(),ReconnectFix.BackupDirectory(),cli);
+                var cli=new CodexCli(CodexCli.Find(selectedCodexExecutable)); var fix=new ReconnectFix(ReconnectFix.ConfigFile(),ReconnectFix.BackupDirectory(),cli);
                 return undo ? fix.Restore() : fix.Repair();
             },DetectReconnect);
         }

@@ -134,11 +134,11 @@ namespace RemoteHelper {
             var match=Regex.Match(report ?? "","(?m)^"+Regex.Escape(label)+"：(通过|未通过|需要留意|未执行|未能确认)\\r?$");
             return match.Success ? match.Groups[1].Value : "未能确认";
         }
-        public static ReconnectEvidence Reconnect() {
+        public static ReconnectEvidence Reconnect(string selectedExecutable = null) {
             var result=new ReconnectEvidence { SameUser=DesktopIdentity.IsCurrentDesktopUser() };
             if (!result.SameUser) return result;
             try {
-                var cli=new CodexCli(CodexCli.Find());
+                var cli=new CodexCli(CodexCli.Find(selectedExecutable));
                 var fix=new ReconnectFix(ReconnectFix.ConfigFile(),ReconnectFix.BackupDirectory(),cli);
                 result.HasBackup=fix.HasPendingRestore();
                 try { result.ProxyEnabled=cli.ProxyFlag(); } catch(Exception e) { result.Error=e.Message; }
