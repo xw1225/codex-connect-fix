@@ -63,6 +63,12 @@ $notes = "# Codex 连接修复 v$Version`n`n" + @'
 - 自动检测转发器、系统代理、HTTP 和 WebSocket 状态。
 - 支持高 DPI 布局，代理端口设置和诊断详情默认折叠。
 
+### v1.0.3 更新内容
+- 兼容新版商店 / MSIX 桌面版 Codex 内置 CLI 路径（自动定位 `WindowsApps` 官方包目录，同时保留旧版缓存兼容）。
+- 修复重连前增加对仅 PAC 脚本、空地址、仅 SOCKS 端口的系统代理校验，避免无效开启开关。
+- 诊断支持检测 Windows 系统代理连通性与代理环境变量冲突（仅显示变量名，不读取或显示变量值与凭据），在 HTTP/WebSocket 异常或未登录导致 401 时给出明确原因。
+- `doctor --json` 自检超时时自动回退为 `doctor --network-only --json` 快速网络自检。
+
 `windows.zip` 包含可执行程序与使用说明；`source.zip` 包含源代码、测试和构建脚本。对应的 SHA-256 校验值位于 `SHA256SUMS.txt`。
 
 运行条件：Windows 10/11、.NET Framework 4.8、Codex 桌面应用及可用的本机 HTTP CONNECT 代理。转发器会修改 chatgpt.com 的系统 hosts 映射，可通过卸载撤销。重连修复适用于系统代理未被正确使用的情况。

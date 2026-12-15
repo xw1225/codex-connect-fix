@@ -67,7 +67,7 @@ namespace RemoteHelper {
             StyleLabel(proxyHint,"proxyHint","留空自动检测，例如 7890。SOCKS 专用端口不适用。",9,false,Muted);
             StyleLabel(operation,"operation","",9.5f,false,Ink);
             StyleLabel(footer,"footer","等待检测",9,false,Muted);
-            StyleLabel(version,"version","Windows 10/11 · v1.0.2",9,false,Muted);
+            StyleLabel(version,"version","Windows 10/11 · v1.0.3",9,false,Muted);
             StyleButton(deploy,"deploy","一键部署转发器",true); StyleButton(uninstall,"uninstall","一键卸载转发器",false);
             StyleButton(repair,"repair","一键修复重连",true); StyleButton(restore,"restore","还原重连修复前配置",false);
             StyleButton(refresh,"refresh","刷新检测",false);
@@ -210,8 +210,11 @@ namespace RemoteHelper {
         private async Task<string> ChangeReconnect(bool undo) {
             if (!DesktopIdentity.IsCurrentDesktopUser()) throw new InvalidOperationException("当前运行账户与桌面登录用户不同，已停止配置修改。请用桌面用户打开工具。");
             if (!undo) {
-                using (var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings"))
-                    if (key == null || Convert.ToInt32(key.GetValue("ProxyEnable",0)) != 1) throw new InvalidOperationException("请先在代理软件中开启“系统代理”。");
+                var systemProxy=SystemProxyInspector.ReadCurrent();
+                if (!systemProxy.Enabled && systemProxy.HasPac) throw new InvalidOperationException("当前仅启用了 PAC 自动代理脚本，Codex 内置 CLI 对 PAC 兼容较差。请改在代理软件中开启静态 HTTP/混合“系统代理”后重试。");
+                if (!systemProxy.Enabled) throw new InvalidOperationException("请先在代理软件中开启“系统代理”。");
+                if (systemProxy.EmptyServer) throw new InvalidOperationException("Windows 系统代理已开启，但代理地址为空。请在代理软件中重新开启“系统代理”后重试。");
+                if (systemProxy.SocksOnly) throw new InvalidOperationException("Windows 系统代理当前仅配置了 SOCKS 端口，Codex 需要 HTTP/混合系统代理。请在代理软件中切换为 HTTP 或混合端口后重试。");
             }
             return await DiagnosticInspector.MutateAndRefresh(delegate {
                 var cli=new CodexCli(CodexCli.Find()); var fix=new ReconnectFix(ReconnectFix.ConfigFile(),ReconnectFix.BackupDirectory(),cli);

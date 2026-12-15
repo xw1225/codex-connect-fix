@@ -22,7 +22,7 @@
 
 ## 快速使用
 
-1. [下载 v1.0.2 Windows 使用包](https://github.com/xw1225/codex-connect-fix/releases/download/v1.0.2/codex-connect-fix-v1.0.2-windows.zip)，解压到普通文件夹。[版本说明、源码包与校验值](https://github.com/xw1225/codex-connect-fix/releases/tag/v1.0.2)。
+1. [下载 v1.0.3 Windows 使用包](https://github.com/xw1225/codex-connect-fix/releases/download/v1.0.3/codex-connect-fix-v1.0.3-windows.zip)，解压到普通文件夹。[版本说明、源码包与校验值](https://github.com/xw1225/codex-connect-fix/releases/tag/v1.0.3)。
 2. 打开代理软件并启用系统代理，双击 `CodexConnectFix.exe`。同一桌面用户即使具有管理员权限也能诊断；使用另一账户运行时会阻止对用户配置的操作。Codex CLI 始终以普通权限运行。
 3. 窗口会自动检测，在两个区域直接显示当前状态。需要手动指定端口时展开“代理设置”，填写代理软件的 **HTTP / 混合端口**，例如 `7890`、`15236` 或 `127.0.0.1:7890`。留空自动检测。
 4. 部署或卸载转发器时，阅读影响说明并接受 Windows 管理员确认。重连配置的修改无需管理员权限。
@@ -65,7 +65,7 @@
 
 后台只允许这个固定目标，只监听回环地址，原样转发 TLS 字节。不会安装根证书、替换服务器证书或解密 TLS。检测使用正常的主机名与证书校验，不提供关闭证书验证的选项。
 
-重连修复调用桌面版内置 CLI 的 `features list`、`features enable/disable respect_system_proxy`。诊断调用 `doctor --json`；官方 CLI 会按自身逻辑使用登录状态并探测服务。本工具只展示配置、凭据、HTTP、WebSocket 四项状态，不显示其原始详情、账号或令牌；不设遥测或上传服务。后台日志仅记录时间、就绪状态和异常类型，并限制大小。
+重连修复支持识别新版商店/MSIX 桌面应用内置 CLI（`WindowsApps` 包目录）及旧版缓存路径，调用其 `features list`、`features enable/disable respect_system_proxy`。诊断优先调用 `doctor --json`，超时时自动降级为 `doctor --network-only --json`；官方 CLI 会按自身逻辑使用登录状态并探测服务。本工具同时检测 Windows 系统代理（未开启、仅 PAC、仅 SOCKS 或端口不可达）以及代理环境变量是否设置，但只展示配置、凭据、HTTP、WebSocket 四项状态及环境变量名称，不显示环境变量值、代理地址中的凭据、原始详情、账号或令牌；不设遥测或上传服务。后台日志仅记录时间、就绪状态和异常类型，并限制大小。
 
 ## 从源码构建
 

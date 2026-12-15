@@ -1,4 +1,4 @@
-﻿Codex 连接修复 v1.0.2
+﻿Codex 连接修复 v1.0.3
 
 1. 解压压缩包，打开代理软件，开启系统代理。
 2. 正常双击 CodexConnectFix.exe，无需打开 PowerShell。

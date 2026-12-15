@@ -30,6 +30,30 @@ public static class DiagnosticsTests {
             var result = StatusRules.Reconnect(new ReconnectEvidence { SameUser=true,ProxyEnabled=true,Http="通过",WebSocket="未通过" });
             Check(!result.Good && result.Title.Contains("异常"),"websocket failure hidden");
         });
+        Test("http failure surfaces specific system proxy, env var, and credential causes",delegate {
+            var badSysProxy = StatusRules.Reconnect(new ReconnectEvidence {
+                SameUser=true,ProxyEnabled=true,HasBackup=true,Http="未通过",WebSocket="需要留意",
+                SystemProxyReady=false,SystemProxyIssue="Windows 仅启用了 PAC 自动代理脚本，未开启静态系统代理"
+            });
+            Check(!badSysProxy.Good && badSysProxy.Detail.Contains("PAC") && badSysProxy.Detail.Contains("可还原本工具保存的设置"),"PAC cause missing");
+
+            var envConflict = StatusRules.Reconnect(new ReconnectEvidence {
+                SameUser=true,ProxyEnabled=true,Http="未通过",WebSocket="需要留意",Auth="未通过",
+                SystemProxyReady=true,ProxyEnvVars="HTTP_PROXY、HTTPS_PROXY"
+            });
+            Check(envConflict.Detail.Contains("环境变量（HTTP_PROXY、HTTPS_PROXY）") && envConflict.Detail.Contains("401"),"env var or 401 hint missing");
+
+            var ruleHint = StatusRules.Reconnect(new ReconnectEvidence {
+                SameUser=true,ProxyEnabled=true,Http="未通过",WebSocket="需要留意",
+                SystemProxyReady=true
+            });
+            Check(ruleHint.Detail.Contains("代理分流规则"),"proxy rule hint missing");
+
+            var wsAuth = StatusRules.Reconnect(new ReconnectEvidence {
+                SameUser=true,ProxyEnabled=true,Http="通过",WebSocket="需要留意",Auth="未通过"
+            });
+            Check(!wsAuth.Good && wsAuth.Detail.Contains("登录凭据") && wsAuth.Detail.Contains("401"),"unauthenticated websocket 401 hint missing");
+        });
         Test("same desktop identity is allowed regardless of elevation",delegate {
             Check(DesktopIdentity.SameUser("S-1-5-21-1","S-1-5-21-1"),"same user blocked");
             Check(!DesktopIdentity.SameUser("S-1-5-21-1","S-1-5-21-2") && !DesktopIdentity.SameUser("S-1-5-21-1",null),"unknown or different user allowed");

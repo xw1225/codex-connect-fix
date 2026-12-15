@@ -14,8 +14,8 @@ namespace RemoteHelper {
     }
     public sealed class ReconnectEvidence {
         public bool SameUser,HasBackup;
-        public bool? ProxyEnabled;
-        public string Http="未能确认",WebSocket="未能确认",Error,Details;
+        public bool? ProxyEnabled,SystemProxyReady;
+        public string Auth="未能确认",Http="未能确认",WebSocket="未能确认",SystemProxyIssue,SystemProxyDetails,ProxyEnvVars,Error,Details;
     }
     public sealed class StatusView {
         public string Title,Detail;
@@ -52,8 +52,28 @@ namespace RemoteHelper {
             if (value.ProxyEnabled == null) { result.Title="系统代理设置未能确认"; result.Detail=value.Error ?? "请展开诊断详情查看原因。"; return result; }
             string network="HTTP："+value.Http+" · WebSocket："+value.WebSocket+"。";
             if (value.ProxyEnabled == false) { result.Title="系统代理支持尚未启用"; result.Detail=network+"开启系统代理后，可应用重连修复。"; }
-            else if (value.Http == "未通过" || value.WebSocket == "未通过") { result.Title="代理设置已启用，连接检查异常"; result.Detail=network+"无需重复修改同一开关，请排查网络线路。"; }
+            else if (value.Http == "未通过" || value.WebSocket == "未通过") {
+                result.Title="代理设置已启用，连接检查异常";
+                string cause;
+                if (value.SystemProxyReady == false && !String.IsNullOrEmpty(value.SystemProxyIssue))
+                    cause=value.SystemProxyIssue+"。";
+                else if (!String.IsNullOrEmpty(value.ProxyEnvVars))
+                    cause="检测到代理环境变量（"+value.ProxyEnvVars+"），可能覆盖系统代理；请检查是否指向失效端口，或排查代理分流规则。";
+                else if (value.SystemProxyReady == true)
+                    cause="本机系统代理可连通 chatgpt.com，但 Codex 自检仍未通过；请检查代理分流规则（需放行 chatgpt.com、api.openai.com、oaistatic.com）、第三方模型提供方配置或重启 Codex。";
+                else
+                    cause="无需重复修改同一开关，请排查网络线路。";
+                if (value.WebSocket == "需要留意" && value.Auth == "未通过")
+                    cause+="（未检测到 Codex 登录凭据，WebSocket 探测会返回 401。）";
+                result.Detail=network+cause;
+            }
             else if (value.Http == "通过" && value.WebSocket == "通过") { result.Title="代理设置已启用，当前通道正常"; result.Good=true; result.Detail=network+"请重开 Codex 后确认是否还出现重连 5 次。"; }
+            else if (value.Http == "通过" && value.WebSocket == "需要留意") {
+                result.Title="代理设置已启用，WebSocket 需要留意";
+                result.Detail=network+(value.Auth == "未通过"
+                    ? "HTTP 已通，但未检测到 Codex 登录凭据（未登录时 WebSocket 探测会报 401），请先在 Codex 登录账号后刷新检测。"
+                    : "HTTP 已通，但 WebSocket 握手未通过；请检查代理节点是否支持 WebSocket 或切换节点。");
+            }
             else { result.Title="代理设置已启用，连接结果待确认"; result.Detail=network+(value.Error ?? "请刷新检测后查看结果。"); }
             result.Detail += value.HasBackup ? " 可还原本工具保存的设置。" : " 没有本工具的待还原记录。";
             return result;
@@ -138,13 +158,22 @@ namespace RemoteHelper {
             var result=new ReconnectEvidence { SameUser=DesktopIdentity.IsCurrentDesktopUser() };
             if (!result.SameUser) return result;
             try {
+                var proxy=SystemProxyInspector.ReadCurrent();
+                if (proxy.LoopbackEndpoint != null) {
+                    try { Tunnel.Probe(proxy.LoopbackEndpoint).GetAwaiter().GetResult(); proxy.ProbeHealthy=true; }
+                    catch (Exception probeError) { proxy.ProbeHealthy=false; proxy.ProbeError=probeError.Message; }
+                }
+                result.ProxyEnvVars=proxy.EnvVarNames;
+                result.SystemProxyIssue=proxy.DescribeIssue();
+                result.SystemProxyDetails=proxy.DescribeForDetails();
+                result.SystemProxyReady=!String.IsNullOrEmpty(result.SystemProxyIssue) ? false : proxy.ProbeHealthy == true ? (bool?)true : null;
                 var cli=new CodexCli(CodexCli.Find());
                 var fix=new ReconnectFix(ReconnectFix.ConfigFile(),ReconnectFix.BackupDirectory(),cli);
                 result.HasBackup=fix.HasPendingRestore();
                 try { result.ProxyEnabled=cli.ProxyFlag(); } catch(Exception e) { result.Error=e.Message; }
-                try { result.Details=cli.Diagnose(); result.Http=ReadCheck(result.Details,"HTTP 通道"); result.WebSocket=ReadCheck(result.Details,"WebSocket 通道"); }
+                try { result.Details=cli.Diagnose(); result.Auth=ReadCheck(result.Details,"登录凭据"); result.Http=ReadCheck(result.Details,"HTTP 通道"); result.WebSocket=ReadCheck(result.Details,"WebSocket 通道"); }
                 catch(Exception e) { result.Error=e.Message; }
-                result.Details="桌面用户身份：已核实\r\n系统代理开关："+(result.ProxyEnabled == true ? "已启用" : result.ProxyEnabled == false ? "未启用" : "未能确认")+"\r\n可还原记录："+(result.HasBackup ? "存在" : "无")+"\r\n"+result.Details;
+                result.Details="桌面用户身份：已核实\r\n系统代理开关："+(result.ProxyEnabled == true ? "已启用" : result.ProxyEnabled == false ? "未启用" : "未能确认")+"\r\n可还原记录："+(result.HasBackup ? "存在" : "无")+"\r\n"+result.SystemProxyDetails+"\r\n"+(result.Details ?? "");
             } catch(Exception e) { result.Error=e.Message; }
             return result;
         }

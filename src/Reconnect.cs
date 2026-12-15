@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Security.AccessControl;
@@ -20,18 +21,102 @@ namespace RemoteHelper {
             if (timeoutMilliseconds < 1) throw new ArgumentOutOfRangeException("timeoutMilliseconds");
             this.executable = executable; this.configHome = configHome; this.timeoutMilliseconds = timeoutMilliseconds;
         }
-        public static string Find() {
-            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"OpenAI\Codex\bin");
+        private const string DesktopPackageFamily = "OpenAI.Codex_2p2nqsd0c76g0";
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetPackagesByPackageFamily(string packageFamilyName, ref uint count, IntPtr[] packageFullNames, ref uint bufferLength, IntPtr buffer);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetPackagePathByFullName(string packageFullName, ref uint pathLength, StringBuilder path);
+        private static IEnumerable<string> InstalledPackageRoots() {
+            var roots = new List<string>();
+            try {
+                uint count = 0, bufferLength = 0;
+                int rc = GetPackagesByPackageFamily(DesktopPackageFamily, ref count, null, ref bufferLength, IntPtr.Zero);
+                if (rc != 122 || count == 0 || bufferLength == 0) return roots;
+                var names = new IntPtr[count];
+                IntPtr buffer = Marshal.AllocHGlobal(checked((int)bufferLength * 2));
+                try {
+                    if (GetPackagesByPackageFamily(DesktopPackageFamily, ref count, names, ref bufferLength, buffer) == 0) {
+                        for (int i = 0; i < count; i++) {
+                            if (names[i] == IntPtr.Zero) continue;
+                            string fullName = Marshal.PtrToStringUni(names[i]);
+                            if (String.IsNullOrWhiteSpace(fullName)) continue;
+                            uint pathLength = 0;
+                            if (GetPackagePathByFullName(fullName, ref pathLength, null) == 122 && pathLength > 0) {
+                                var path = new StringBuilder(checked((int)pathLength));
+                                if (GetPackagePathByFullName(fullName, ref pathLength, path) == 0) {
+                                    string root = path.ToString();
+                                    if (!String.IsNullOrWhiteSpace(root) && Directory.Exists(root)) roots.Add(root);
+                                }
+                            }
+                        }
+                    }
+                } finally { Marshal.FreeHGlobal(buffer); }
+            } catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return roots;
+        }
+        private static IEnumerable<string> RunningCodexExecutables() {
+            var executables = new List<string>();
             foreach (var process in Process.GetProcessesByName("codex")) {
-                using (process) { try {
-                    string file = process.MainModule.FileName;
-                    if (file.StartsWith(root + Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)) return file;
-                } catch { } }
+                using (process) { try { executables.Add(process.MainModule.FileName); } catch { } }
             }
-            if (Directory.Exists(root)) {
-                string file = Directory.GetDirectories(root).Select(d => Path.Combine(d,"codex.exe")).Where(File.Exists).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
-                if (file != null) return file;
+            return executables;
+        }
+        private static bool IsUnderDirectory(string filePath, string directoryPath) {
+            if (String.IsNullOrWhiteSpace(filePath) || String.IsNullOrWhiteSpace(directoryPath)) return false;
+            try {
+                string fullDir = Path.GetFullPath(directoryPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                return Path.GetFullPath(filePath).StartsWith(fullDir, StringComparison.OrdinalIgnoreCase);
+            } catch { return false; }
+        }
+        public static string Find() {
+            string legacyRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"OpenAI\Codex\bin");
+            return Find(RunningCodexExecutables(), InstalledPackageRoots(), legacyRoot);
+        }
+        public static string Find(IEnumerable<string> runningProcesses, IEnumerable<string> packageRoots, string legacyBinRoot) {
+            var roots = (packageRoots ?? Enumerable.Empty<string>())
+                .Where(r => !String.IsNullOrWhiteSpace(r))
+                .Select(r => Path.GetFullPath(r))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var running = new List<string>();
+            if (runningProcesses != null) {
+                foreach (string candidate in runningProcesses) {
+                    if (String.IsNullOrWhiteSpace(candidate)) continue;
+                    try {
+                        string full = Path.GetFullPath(candidate);
+                        if (String.Equals(Path.GetFileName(full), "codex.exe", StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+                            running.Add(full);
+                    } catch { }
+                }
             }
+            foreach (string file in running) {
+                if (roots.Any(r => IsUnderDirectory(file, r))) return file;
+            }
+            if (!String.IsNullOrWhiteSpace(legacyBinRoot)) {
+                foreach (string file in running) {
+                    if (IsUnderDirectory(file, legacyBinRoot)) return file;
+                }
+            }
+            var onDisk = new List<KeyValuePair<string, bool>>();
+            foreach (string root in roots) {
+                foreach (string relative in new[] { @"app\resources\codex.exe", @"resources\codex.exe" }) {
+                    string path = Path.Combine(root, relative);
+                    if (File.Exists(path)) onDisk.Add(new KeyValuePair<string, bool>(path, true));
+                }
+            }
+            if (!String.IsNullOrWhiteSpace(legacyBinRoot) && Directory.Exists(legacyBinRoot)) {
+                foreach (string dir in Directory.GetDirectories(legacyBinRoot)) {
+                    string path = Path.Combine(dir, "codex.exe");
+                    if (File.Exists(path)) onDisk.Add(new KeyValuePair<string, bool>(path, false));
+                }
+            }
+            string best = onDisk
+                .OrderByDescending(entry => File.GetLastWriteTimeUtc(entry.Key))
+                .ThenByDescending(entry => entry.Value)
+                .Select(entry => entry.Key)
+                .FirstOrDefault();
+            if (best != null) return best;
             throw new InvalidOperationException("没有找到桌面版内置 Codex。请安装并打开官方桌面应用后重试。");
         }
         private static async Task<string> ReadBounded(StreamReader reader) {
@@ -41,14 +126,15 @@ namespace RemoteHelper {
             }
             return result.ToString();
         }
-        private string Run(string arguments, bool requireSuccess) {
+        private string Run(string arguments, bool requireSuccess) { return Run(arguments,requireSuccess,timeoutMilliseconds); }
+        private string Run(string arguments, bool requireSuccess, int commandTimeoutMilliseconds) {
             var info = new ProcessStartInfo(executable,arguments) { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
             if (configHome != null) info.EnvironmentVariables["CODEX_HOME"] = Path.GetFullPath(configHome);
             using (var child = CliProcess.Start(info)) {
                 var watch = Stopwatch.StartNew();
                 var output = ReadBounded(child.Output); var errors = ReadBounded(child.Errors);
                 var drain = Task.WhenAll(output,errors);
-                if (!child.WaitForExit(timeoutMilliseconds) || Task.WaitAny(new Task[] {drain},(int)Math.Max(0,timeoutMilliseconds-watch.ElapsedMilliseconds)) < 0) {
+                if (!child.WaitForExit(commandTimeoutMilliseconds) || Task.WaitAny(new Task[] {drain},(int)Math.Max(0,commandTimeoutMilliseconds-watch.ElapsedMilliseconds)) < 0) {
                     try { child.Kill(); } catch { }
                     throw new TimeoutException("Codex 自检超时，已停止本次自检及其子进程。请检查代理或应用状态。");
                 }
@@ -68,19 +154,28 @@ namespace RemoteHelper {
         [DataContract] private sealed class Report { [DataMember(Name="checks")] public Dictionary<string,Check> Checks { get; set; } }
         [DataContract] private sealed class Check { [DataMember(Name="status")] public string Status { get; set; } }
         public string Diagnose() {
-            return FormatDiagnostic(Run("doctor --json",false));
+            int fullTimeout = timeoutMilliseconds > 20000 ? 20000 : timeoutMilliseconds;
+            try {
+                return FormatDiagnostic(Run("doctor --json",false,fullTimeout),false);
+            } catch (TimeoutException) {
+                if (timeoutMilliseconds <= 20000) throw;
+                return FormatDiagnostic(Run("doctor --network-only --json",false,timeoutMilliseconds - fullTimeout),true);
+            }
         }
-        public static string FormatDiagnostic(string output) {
+        public static string FormatDiagnostic(string output) { return FormatDiagnostic(output,false); }
+        public static string FormatDiagnostic(string output, bool networkOnly) {
             try {
                 var serializer = new DataContractJsonSerializer(typeof(Report),new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true });
                 using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(output))) {
                     var report = (Report)serializer.ReadObject(stream);
                     if (report == null || report.Checks == null) throw new InvalidDataException();
-                    var text = new StringBuilder("Codex 自检（不包含账号、令牌或原始日志）：\r\n");
+                    var text = new StringBuilder(networkOnly ? "Codex 网络快速自检（完整自检超时，已自动切换；不包含账号、令牌或原始日志）：\r\n" : "Codex 自检（不包含账号、令牌或原始日志）：\r\n");
                     string[] keys = { "config.load", "auth.credentials", "network.provider_reachability", "network.websocket_reachability" };
                     string[] names = { "配置读取", "登录凭据", "HTTP 通道", "WebSocket 通道" };
                     for (int index = 0; index < keys.Length; index++) {
-                        Check check; string state = report.Checks.TryGetValue(keys[index],out check) && check != null ? check.Status : "unknown";
+                        Check check;
+                        bool found = report.Checks.TryGetValue(keys[index],out check) && check != null;
+                        string state = found ? check.Status : (networkOnly && keys[index] == "auth.credentials" ? "skipped" : "unknown");
                         text.Append(names[index]).Append("：").Append(state == "pass" || state == "ok" ? "通过" : state == "fail" || state == "error" ? "未通过" : state == "warning" ? "需要留意" : state == "skipped" ? "未执行" : "未能确认").AppendLine();
                     }
                     return text.ToString();

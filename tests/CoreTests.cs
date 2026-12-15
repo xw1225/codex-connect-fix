@@ -59,6 +59,24 @@ public static class CoreTests {
             }
             using (OperationLock.Acquire(name)) { }
         });
+        Test("analyze Windows system proxy states and env var names without values", delegate {
+            var pac = SystemProxyInspector.Analyze(false, "", "http://127.0.0.1:7890/pac", null);
+            Check(!pac.Enabled && pac.HasPac && pac.DescribeIssue().Contains("PAC"), "PAC state missed");
+            var disabled = SystemProxyInspector.Analyze(false, "127.0.0.1:7890", "", null);
+            Check(!disabled.Enabled && !disabled.HasPac && disabled.DescribeIssue().Contains("未开启"), "disabled state missed");
+            var empty = SystemProxyInspector.Analyze(true, "   ", "", null);
+            Check(empty.EmptyServer && empty.DescribeIssue().Contains("地址为空"), "empty server missed");
+            var socks = SystemProxyInspector.Analyze(true, "socks=127.0.0.1:10808", "", null);
+            Check(socks.SocksOnly && socks.LoopbackEndpoint == null && socks.DescribeIssue().Contains("SOCKS"), "socks-only missed");
+            var socksScheme = SystemProxyInspector.Analyze(true, "socks5://127.0.0.1:10808", "", null);
+            Check(socksScheme.SocksOnly && !socksScheme.HasNonLoopbackServer, "socks5 scheme missed");
+            var corpProxy = SystemProxyInspector.Analyze(true, "proxy.corp.local:8080", "", null);
+            Check(corpProxy.HasNonLoopbackServer && !corpProxy.SocksOnly, "non-loopback corp proxy misclassified");
+            var good = SystemProxyInspector.Analyze(true, "http=127.0.0.1:7890;https=127.0.0.1:7890", "", new[] { "https_proxy", "HTTP_PROXY", "HTTP_PROXY" });
+            Check(good.LoopbackEndpoint != null && good.LoopbackEndpoint.ToString() == "127.0.0.1:7890", "loopback endpoint missed");
+            Check(good.EnvVarNames == "HTTP_PROXY、HTTPS_PROXY", "env var names should be deduplicated and canonicalized");
+            Check(!good.DescribeForDetails().Contains("7890/pac"), "unexpected secret in details");
+        });
         Console.WriteLine("RESULT " + passed + " passed, " + failed + " failed");
         return failed == 0 ? 0 : 1;
     }

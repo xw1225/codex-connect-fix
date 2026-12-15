@@ -143,4 +143,92 @@ namespace RemoteHelper {
             using (var stream = new MemoryStream()) { new DataContractJsonSerializer(typeof(RelayConfig)).WriteObject(stream, this); return stream.ToArray(); }
         }
     }
+    public sealed class SystemProxyInfo {
+        public bool Enabled;
+        public bool HasPac;
+        public bool EmptyServer;
+        public bool SocksOnly;
+        public ProxyEndpoint LoopbackEndpoint;
+        public bool HasNonLoopbackServer;
+        public string EnvVarNames;
+        public bool? ProbeHealthy;
+        public string ProbeError;
+        public string DescribeIssue() {
+            if (!Enabled && HasPac) return "Windows 仅启用了 PAC 自动代理脚本，未开启静态系统代理（Codex 内置 CLI 对 PAC 兼容较差，请改用静态 HTTP/混合系统代理）";
+            if (!Enabled) return "Windows 系统代理当前未开启（仅开 TUN/虚拟网卡或关闭代理时，respect_system_proxy 不会生效）";
+            if (EmptyServer) return "Windows 系统代理开关已开，但代理地址为空";
+            if (SocksOnly) return "Windows 系统代理当前仅配置了 SOCKS 端口，缺少 HTTP/混合代理端口";
+            if (ProbeHealthy == false) return "系统代理端口 " + LoopbackEndpoint + " 无法连通 chatgpt.com（" + (ProbeError ?? "连接失败") + "）";
+            return null;
+        }
+        public string DescribeForDetails() {
+            string state;
+            if (!Enabled && HasPac) state = "未开启（仅 PAC 脚本）";
+            else if (!Enabled) state = "未开启";
+            else if (EmptyServer) state = "已开启但地址为空";
+            else if (SocksOnly) state = "已开启（仅 SOCKS 端口）";
+            else if (LoopbackEndpoint != null) state = "已开启（" + LoopbackEndpoint + (ProbeHealthy == true ? " · 可连通" : ProbeHealthy == false ? " · 不可达" : "") + "）";
+            else if (HasNonLoopbackServer) state = "已开启（非本机回环地址）";
+            else state = "已开启";
+            string env = String.IsNullOrEmpty(EnvVarNames) ? "无" : EnvVarNames;
+            return "Windows 系统代理：" + state + "\r\n代理环境变量：" + env;
+        }
+    }
+    public static class SystemProxyInspector {
+        private static readonly string[] ProxyEnvKeys = { "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY" };
+        public static SystemProxyInfo Analyze(bool enabled, string proxyServer, string autoConfigUrl, IEnumerable<string> presentEnvVarNames) {
+            var info = new SystemProxyInfo {
+                Enabled = enabled,
+                HasPac = !String.IsNullOrWhiteSpace(autoConfigUrl)
+            };
+            if (enabled) {
+                if (String.IsNullOrWhiteSpace(proxyServer)) {
+                    info.EmptyServer = true;
+                } else {
+                    var endpoints = ProxyDiscovery.ParseSetting(proxyServer);
+                    info.LoopbackEndpoint = endpoints.FirstOrDefault();
+                    if (info.LoopbackEndpoint == null) {
+                        string trimmed = proxyServer.Trim();
+                        if (trimmed.StartsWith("socks://", StringComparison.OrdinalIgnoreCase) ||
+                            trimmed.StartsWith("socks5://", StringComparison.OrdinalIgnoreCase) ||
+                            trimmed.StartsWith("socks4://", StringComparison.OrdinalIgnoreCase) ||
+                            trimmed.StartsWith("socks=", StringComparison.OrdinalIgnoreCase) ||
+                            trimmed.IndexOf(";socks=", StringComparison.OrdinalIgnoreCase) >= 0)
+                            info.SocksOnly = true;
+                        else
+                            info.HasNonLoopbackServer = true;
+                    }
+                }
+            }
+            if (presentEnvVarNames != null) {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var names = new List<string>();
+                foreach (string key in ProxyEnvKeys) {
+                    if (presentEnvVarNames.Any(v => String.Equals(v, key, StringComparison.OrdinalIgnoreCase)) && seen.Add(key))
+                        names.Add(key);
+                }
+                if (names.Count > 0) info.EnvVarNames = String.Join("、", names);
+            }
+            return info;
+        }
+        public static SystemProxyInfo ReadCurrent() {
+            bool enabled = false;
+            string server = null, pac = null;
+            using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings")) {
+                if (key != null) {
+                    try { enabled = Convert.ToInt32(key.GetValue("ProxyEnable", 0)) == 1; } catch { enabled = false; }
+                    server = Convert.ToString(key.GetValue("ProxyServer", ""));
+                    pac = Convert.ToString(key.GetValue("AutoConfigURL", ""));
+                }
+            }
+            var present = new List<string>();
+            foreach (string key in ProxyEnvKeys) {
+                if (!String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(key)) ||
+                    !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(key.ToLowerInvariant()))) {
+                    present.Add(key);
+                }
+            }
+            return Analyze(enabled, server, pac, present);
+        }
+    }
 }
